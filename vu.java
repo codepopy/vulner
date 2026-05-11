@@ -1,4 +1,196 @@
 package vulnerableapp;
+
+import java.io.*;
+import java.net.*;
+import java.nio.file.*;
+import java.security.*;
+import java.sql.*;
+import java.util.*;
+import java.util.logging.Logger;
+import javax.naming.*;
+import javax.naming.directory.*;
+import javax.xml.parsers.*;
+
+import org.w3c.dom.Document;
+import org.xml.sax.InputSource;
+
+public class VulnerableApplication {
+
+    private static final Logger logger = Logger.getLogger("VulnerableLogger");
+
+    // HARDCODED CREDENTIALS
+    private static final String DB_USER = "admin";
+    private static final String DB_PASSWORD = "SuperSecretPassword123";
+
+    // INSECURE JWT SECRET
+    private static final String JWT_SECRET = "secret";
+
+    public static void main(String[] args) throws Exception {
+
+        String userInput = args.length > 0 ? args[0] : "test";
+
+        sqlInjection(userInput);
+        commandInjection(userInput);
+        pathTraversal(userInput);
+        weakCrypto(userInput);
+        insecureDeserialization();
+        sensitiveLogging(userInput);
+        openRedirect(userInput);
+        xxeVulnerability();
+        unsafeReflection(userInput);
+        ssrf(userInput);
+        ldapInjection(userInput);
+        regexDos(userInput);
+        logInjection(userInput);
+        insecureFileUpload(userInput);
+        brokenAuthentication("admin", "password");
+    }
+
+    // 1. SQL Injection
+    public static void sqlInjection(String username) {
+        try {
+            Connection conn = DriverManager.getConnection(
+                "jdbc:mysql://localhost:3306/testdb",
+                DB_USER,
+                DB_PASSWORD
+            );
+
+            Statement stmt = conn.createStatement();
+
+            String query = "SELECT * FROM users WHERE username = '" + username + "'";
+
+            ResultSet rs = stmt.executeQuery(query);
+
+            while (rs.next()) {
+                System.out.println(rs.getString("username"));
+            }
+
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    // 2. Command Injection
+    public static void commandInjection(String input) {
+        try {
+            Runtime.getRuntime().exec("ping " + input);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    // 3. Path Traversal
+    public static void pathTraversal(String filename) {
+        try {
+            String baseDir = "/var/data/";
+            Path path = Paths.get(baseDir + filename);
+            String content = Files.readString(path);
+            System.out.println(content);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    // 4. Weak Crypto (MD5)
+    public static void weakCrypto(String password) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("MD5");
+            byte[] digest = md.digest(password.getBytes());
+            System.out.println(Arrays.toString(digest));
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    // 5. Insecure Deserialization
+    public static void insecureDeserialization() {
+        try {
+            FileInputStream fis = new FileInputStream("object.ser");
+            ObjectInputStream ois = new ObjectInputStream(fis);
+            Object obj = ois.readObject();
+            System.out.println(obj);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    // 6. Sensitive Information Leakage
+    public static void sensitiveLogging(String user) {
+        System.out.println("DEBUG PASSWORD: " + DB_PASSWORD);
+        System.out.println("User input: " + user);
+    }
+
+    // 7. Open Redirect
+    public static void openRedirect(String url) {
+        try {
+            System.out.println("Redirecting to: " + url);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    // 8. XXE
+    public static void xxeVulnerability() {
+        try {
+            String xml = "<?xml version=\"1.0\"?>"
+                    + "<!DOCTYPE foo [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]>"
+                    + "<data>&xxe;</data>";
+
+            DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+            DocumentBuilder db = dbf.newDocumentBuilder();
+
+            Document doc = db.parse(new InputSource(new StringReader(xml)));
+
+            System.out.println(doc.getDocumentElement().getTextContent());
+
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    // 9. Unsafe Reflection
+    public static void unsafeReflection(String className) {
+        try {
+            Class<?> clazz = Class.forName(className);
+            Object obj = clazz.newInstance();
+            System.out.println(obj);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    // 10. SSRF
+    public static void ssrf(String targetUrl) {
+        try {
+            URL url = new URL(targetUrl);
+            BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(url.openStream()));
+
+            String line;
+            while ((line = reader.readLine()) != null) {
+                System.out.println(line);
+            }
+
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    // 11. LDAP Injection
+    public static void ldapInjection(String username) {
+        try {
+            Hashtable<String, String> env = new Hashtable<>();
+            env.put(Context.INITIAL_CONTEXT_FACTORY,
+                    "com.sun.jndi.ldap.LdapCtxFactory");
+            env.put(Context.PROVIDER_URL,
+                    "ldap://localhost:389");
+
+            DirContext ctx = new InitialDirContext(env);
+
+            String filter = "(uid=" + username + ")";
+
+            ctx.search("ou=users", filter, null);
+
         } catch (Exception e) {
             e.printStackTrace();
         }
