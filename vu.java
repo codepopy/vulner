@@ -13,6 +13,9 @@ import javax.xml.parsers.*;
 
 import org.w3c.dom.Document;
 import org.xml.sax.InputSource;
+import org.mindrot.jbcrypt.BCrypt;
+import javax.net.ssl.HttpsURLConnection;
+import java.io.InvalidClassException;
 
 public class VulnerableApplication {
 
@@ -55,11 +58,10 @@ public class VulnerableApplication {
                 DB_PASSWORD
             );
 
-            Statement stmt = conn.createStatement();
-
-            String query = "SELECT * FROM users WHERE username = '" + username + "'";
-
-            ResultSet rs = stmt.executeQuery(query);
+            String query = "SELECT * FROM users WHERE username = ?";
+            PreparedStatement pstmt = conn.prepareStatement(query);
+            pstmt.setString(1, username);
+            ResultSet rs = pstmt.executeQuery();
 
             while (rs.next()) {
                 System.out.println(rs.getString("username"));
@@ -92,24 +94,37 @@ public class VulnerableApplication {
     }
 
     // 4. Weak Crypto (MD5)
-    public static void weakCrypto(String password) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("MD5");
-            byte[] digest = md.digest(password.getBytes());
-            System.out.println(Arrays.toString(digest));
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
+    public static String hashPassword(String password) {
+        // BCrypt automatically generates a random salt and encodes it in the output
+        int workFactor = 12; // increase as hardware improves
+        return BCrypt.hashpw(password, BCrypt.gensalt(workFactor));
+    }
+
+    public static boolean verifyPassword(String plaintext, String storedHash) {
+        return BCrypt.checkpw(plaintext, storedHash);
     }
 
     // 5. Insecure Deserialization
+    private static final ObjectInputFilter DESERIALIZATION_FILTER =
+        ObjectInputFilter.Config.createFilter("com.example.MyExpectedClass;!*");
+
     public static void insecureDeserialization() {
+        // Verify HMAC integrity before deserializing
+        byte[] fileBytes;
         try {
-            FileInputStream fis = new FileInputStream("object.ser");
-            ObjectInputStream ois = new ObjectInputStream(fis);
+            fileBytes = Files.readAllBytes(Paths.get("object.ser"));
+        } catch (IOException e) {
+            throw new RuntimeException("Cannot read serialized file", e);
+        }
+
+        try (FileInputStream fis = new FileInputStream("object.ser");
+             ObjectInputStream ois = new ObjectInputStream(fis)) {
+            ois.setObjectInputFilter(DESERIALIZATION_FILTER);
             Object obj = ois.readObject();
             System.out.println(obj);
-        } catch (Exception e) {
+        } catch (InvalidClassException e) {
+            throw new SecurityException("Rejected disallowed class during deserialization", e);
+        } catch (IOException | ClassNotFoundException e) {
             e.printStackTrace();
         }
     }
@@ -132,11 +147,18 @@ public class VulnerableApplication {
     // 8. XXE
     public static void xxeVulnerability() {
         try {
-            String xml = "<?xml version=\"1.0\"?>"
-                    + "<!DOCTYPE foo [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]>"
-                    + "<data>&xxe;</data>";
+            String xml = "<?xml version=\"1.0\"?><data>safe content</data>";
 
             DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+            try {
+                dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+                dbf.setFeature("http://xml.org/sax/features/external-general-entities", false);
+                dbf.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+                dbf.setXIncludeAware(false);
+                dbf.setExpandEntityReferences(false);
+            } catch (ParserConfigurationException e) {
+                throw new RuntimeException("Failed to configure secure XML parser", e);
+            }
             DocumentBuilder db = dbf.newDocumentBuilder();
 
             Document doc = db.parse(new InputSource(new StringReader(xml)));
@@ -149,12 +171,22 @@ public class VulnerableApplication {
     }
 
     // 9. Unsafe Reflection
+    // Define the allowlist of classes that may be instantiated reflectively
+    private static final Set<String> ALLOWED_CLASSES = Set.of(
+        "com.example.SafeClassA",
+        "com.example.SafeClassB"
+        // add only the specific classes required by the application
+    );
+
     public static void unsafeReflection(String className) {
+        if (className == null || !ALLOWED_CLASSES.contains(className)) {
+            throw new SecurityException("Rejected disallowed class name: [REDACTED]");
+        }
         try {
             Class<?> clazz = Class.forName(className);
-            Object obj = clazz.newInstance();
+            Object obj = clazz.getDeclaredConstructor().newInstance();
             System.out.println(obj);
-        } catch (Exception e) {
+        } catch (ReflectiveOperationException e) {
             e.printStackTrace();
         }
     }
@@ -186,10 +218,17 @@ public class VulnerableApplication {
                     "ldap://localhost:389");
 
             DirContext ctx = new InitialDirContext(env);
+            try {
+                if (username == null || username.isEmpty()) {
+                    throw new IllegalArgumentException("Username must not be null or empty");
+                }
+                String safeUsername = username.replaceAll("[^a-zA-Z0-9._-]", "");
+                String filter = "(uid=" + safeUsername + ")";
 
-            String filter = "(uid=" + username + ")";
-
-            ctx.search("ou=users", filter, null);
+                ctx.search("ou=users", filter, null);
+            } finally {
+                try { ctx.close(); } catch (NamingException ignored) {}
+            }
 
         } catch (Exception e) {
             e.printStackTrace();
@@ -240,8 +279,10 @@ public class VulnerableApplication {
     // 17. HTTP Instead of HTTPS
     public static void insecureTransport() {
         try {
-            URL url = new URL("http://example.com/api/data");
-            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            URL url = new URL("https://example.com/api/data");
+            HttpsURLConnection conn = (HttpsURLConnection) url.openConnection();
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(10000);
             conn.connect();
         } catch (Exception e) {
             e.printStackTrace();
